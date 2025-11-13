@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BMKG Dashboard — Cuaca & Gempa</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+  <style>
+    body {
+      font-family: "Segoe UI", sans-serif;
+      background-color: #071a3d;
+      color: white;
+      margin: 0;
+      padding: 0;
+    }
+    header {
+      background: #0b255a;
+      text-align: center;
+      padding: 20px;
+      font-size: 26px;
+      color: #00bfff;
+      font-weight: bold;
+    }
+    main {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 30px;
+    }
+    section {
+      width: 90%;
+      max-width: 900px;
+      background: #0f2e66;
+      border-radius: 10px;
+      padding: 20px;
+      box-shadow: 0 0 10px rgba(0,0,0,0.3);
+    }
+    h2 {
+      color: #00bfff;
+      border-bottom: 2px solid #00bfff;
+      padding-bottom: 5px;
+      margin-bottom: 15px;
+    }
+    input, button {
+      padding: 10px;
+      border-radius: 6px;
+      border: none;
+      margin: 5px;
+      font-size: 16px;
+    }
+    input { width: 250px; }
+    button {
+      background: #00bfff;
+      color: white;
+      cursor: pointer;
+    }
+    button:hover { background: #008fcc; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      color: white;
+    }
+    th, td {
+      border: 1px solid #1d417a;
+      padding: 8px;
+      text-align: left;
+    }
+    th {
+      background: #143d7d;
+    }
+    tr:nth-child(even) { background-color: #0e2f61; }
+    #map {
+      height: 400px;
+      width: 100%;
+      border-radius: 10px;
+    }
+  </style>
+</head>
+<body>
+  <header>🌦️ BMKG DASHBOARD — CUACA & GEMPA TERKINI</header>
+  <main>
+    <section>
+      <h2>🔍 Pencarian Cuaca & Prediksi Hujan</h2>
+      <input type="text" id="kotaInput" placeholder="Contoh: Medan">
+      <button onclick="cariCuaca()">Cari</button>
+      <div id="cuacaInfo">Masukkan nama kota untuk melihat prakiraan.</div>
+    </section>
+
+    <section>
+      <h2>🌎 Data Gempa Dirasakan</h2>
+      <div id="gempaDirasakan">Memuat data...</div>
+    </section>
+
+    <section>
+      <h2>🌋 Data Gempa Terkini</h2>
+      <div id="gempaTerkini">Memuat data...</div>
+    </section>
+
+    <section>
+      <h2>🗺️ Peta Lokasi</h2>
+      <div id="map"></div>
+    </section>
+  </main>
+
+  <script>
+    let peta = L.map('map').setView([-2.5, 118], 5);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap'
+    }).addTo(peta);
+
+    async function ambilData(url) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("Gagal mengambil data");
+      return res.json();
+    }
+
+    // === CUACA ===
+    async function cariCuaca() {
+      const nama = document.getElementById("kotaInput").value.trim();
+      const cuacaInfo = document.getElementById("cuacaInfo");
+      if (!nama) return alert("Masukkan nama kota atau daerah dulu!");
+
+      cuacaInfo.innerHTML = "🔄 Sedang mencari data cuaca...";
+
+      try {
+        const daftar = await ambilData("https://api.bmkg.go.id/publik/prakiraan-cuaca");
+        let hasil = null;
+
+        for (const prov of daftar.data) {
+          for (const kab of prov.kabupaten) {
+            for (const kec of kab.kecamatan) {
+              if (
+                kec.nama.toLowerCase().includes(nama.toLowerCase()) ||
+                kab.nama.toLowerCase().includes(nama.toLowerCase())
+              ) {
+                hasil = kec.id;
+                break;
+              }
+            }
+          }
+        }
+
+        if (!hasil) {
+          cuacaInfo.innerHTML = "❌ Tidak ditemukan daerah bernama: " + nama;
+          return;
+        }
+
+        const data = await ambilData(`https://api.bmkg.go.id/publik/prakiraan-cuaca?adm4=${hasil}`);
+        const lokasi = data.lokasi || {};
+        const wilayah = `${lokasi.kecamatan || '-'}, ${lokasi.kabupaten || '-'}, ${lokasi.provinsi || '-'}`;
+        const cuacaList = data.data[0].cuaca || [];
+
+        let output = `<b>Wilayah:</b> ${wilayah}<br><br>`;
+
+        const hujan = cuacaList.filter(i => i.cuaca.includes("Hujan")).length;
+        const persenHujan = ((hujan / cuacaList.length) * 100).toFixed(1);
+
+        cuacaList.slice(0, 6).forEach(c => {
+          output += `
+            <b>Waktu:</b> ${c.jamCuaca}<br>
+            <b>Cuaca:</b> ${c.cuaca}<br>
+            <b>Suhu:</b> ${c.t.value}°C<br>
+            <b>Kelembapan:</b> ${c.hu.value}%<br><hr>
+          `;
+        });
+
+        output += `<b>🔮 Prediksi Hujan:</b> Kemungkinan hujan ${persenHujan}% berdasarkan data prakiraan.`;
+
+        cuacaInfo.innerHTML = output;
+
+        if (lokasi.lat && lokasi.lon) {
+          peta.setView([lokasi.lat, lokasi.lon], 10);
+          L.marker([lokasi.lat, lokasi.lon]).addTo(peta)
+            .bindPopup(`<b>${wilayah}</b><br>Prediksi hujan: ${persenHujan}%`).openPopup();
+        }
+
+      } catch (err) {
+        console.error(err);
+        cuacaInfo.innerHTML = "❌ Gagal memuat data cuaca.";
+      }
+    }
+
+    // === GEMPA ===
+    async function muatGempa() {
+      try {
+        const dirasakan = await ambilData("https://data.bmkg.go.id/DataMKG/TEWS/gempadirasakan.json");
+        const terkini = await ambilData("https://data.bmkg.go.id/DataMKG/TEWS/gempaterkini.json");
+
+        tampilkanGempa("gempaDirasakan", dirasakan.Infogempa.gempa);
+        tampilkanGempa("gempaTerkini", terkini.Infogempa.gempa);
+
+        // Tambahkan titik gempa ke peta
+        dirasakan.Infogempa.gempa.slice(0, 3).forEach(g => {
+          const lat = parseFloat(g.Lintang);
+          const lon = parseFloat(g.Bujur);
+          if (!isNaN(lat) && !isNaN(lon)) {
+            L.circleMarker([lat, lon], { radius: 8, color: "red" })
+              .addTo(peta)
+              .bindPopup(`<b>${g.Wilayah}</b><br>${g.Tanggal} ${g.Jam}<br>Magnitudo: ${g.Magnitude}`);
+          }
+        });
+
+      } catch (e) {
+        document.getElementById("gempaDirasakan").innerText = "❌ Gagal memuat data gempa.";
+        document.getElementById("gempaTerkini").innerText = "❌ Gagal memuat data gempa.";
+      }
+    }
+
+    function tampilkanGempa(id, data) {
+      const el = document.getElementById(id);
+      let html = "<table><tr><th>Tanggal</th><th>Jam</th><th>Wilayah</th><th>Magnitudo</th></tr>";
+      data.slice(0, 5).forEach(g => {
+        html += `<tr>
+          <td>${g.Tanggal}</td>
+          <td>${g.Jam}</td>
+          <td>${g.Wilayah}</td>
+          <td>${g.Magnitude}</td>
+        </tr>`;
+      });
+      html += "</table>";
+      el.innerHTML = html;
+    }
+
+    muatGempa();
+  </script>
+</body>
+</html>
